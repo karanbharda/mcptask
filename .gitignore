@@ -101,12 +101,17 @@ celerybeat.pid
 
 # Environments
 .env
+.env*
 .venv
 env/
 venv/
 ENV/
 env.bak/
 venv.bak/
+.env.local
+.env.*.local
+!*.env.example
+!*.env.sample
 
 # Spyder project settings
 .spyderproject
@@ -147,6 +152,8 @@ Thumbs.db
 *.db
 *.sqlite
 *.sqlite3
+backend/db/migrations/versions/*.py
+!backend/db/migrations/versions/__init__.py
 
 # Catboost info
 catboost_info/
@@ -156,6 +163,7 @@ backend/fyers_data_service.log
 backend/*.log
 logs/
 data/json_backup/
+data/backup*/
 data/*.json
 data/live_config.json
 data/live_portfolio.json
@@ -168,6 +176,14 @@ reports/
 stock_analysis/
 *.pkl
 *.pickle
+*.joblib
+*.h5
+*.pt
+*.pth
+*.onnx
+model_checkpoints/
+best_models/
+experiment_results/
 
 # Temporary and backup files
 *.tmp
@@ -203,11 +219,9 @@ config/local_settings.py
 
 # ML model files
 models/
-*.joblib
-*.h5
-*.pt
-*.pth
-*.onnx
+trained_models/
+model_snapshots/
+best_model_weights/
 
 # Cache directories
 .cache/

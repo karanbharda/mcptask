@@ -7,6 +7,16 @@
 
 # Testing
 /coverage
+# Logs
+*.log
+*.bak
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Environment
+.env
 
 # Production
 /build

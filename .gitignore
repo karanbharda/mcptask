@@ -101,7 +101,6 @@ celerybeat.pid
 
 # Environments
 .env
-.env*
 .venv
 env/
 venv/
@@ -136,7 +135,6 @@ dmypy.json
 .idea/
 *.swp
 *.swo
-.env*
 .secret*
 
 # OS generated files
@@ -210,8 +208,6 @@ htmlcov/
 
 # Local configuration files
 config/local_settings.py
-.env.local
-.env.*.local
 
 # Jupyter Notebook files
 .ipynb_checkpoints/

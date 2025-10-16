@@ -1,5 +1,5 @@
 {
-    "cash": 6123.18,
+    "cash": 3320.47,
     "holdings": {
         "KRBL": {
             "qty": 3,
@@ -12,9 +12,9 @@
             "last_price": 93.39
         },
         "IDBI": {
-            "qty": 15,
-            "avg_price": 93.15,
-            "last_price": 93.15
+            "qty": 18,
+            "avg_price": 93.14833,
+            "last_price": 93.14833
         },
         "HINDALCO": {
             "qty": 1,
@@ -122,8 +122,8 @@
             "last_price": 326.65
         }
     },
-    "starting_balance": 6123.18,
+    "starting_balance": 3320.47,
     "realized_pnl": 0.0,
     "unrealized_pnl": 0.0,
-    "last_updated": "2025-10-15T15:02:31.327844"
+    "last_updated": "2025-10-16T16:17:12.449312"
 }

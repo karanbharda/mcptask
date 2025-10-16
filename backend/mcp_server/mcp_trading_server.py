@@ -45,8 +45,28 @@ class ListToolsResult:
 # Production monitoring (optional)
 try:
     import psutil
-    from prometheus_client import Counter, Histogram, Gauge, start_http_server
+    from prometheus_client import Counter, Histogram, Gauge, start_http_server, REGISTRY
     MONITORING_AVAILABLE = True
+    
+    # Check if metrics already exist to prevent duplication
+    def get_or_create_counter(name, description, labels):
+        try:
+            return REGISTRY._names_to_collectors[name]
+        except KeyError:
+            return Counter(name, description, labels)
+    
+    def get_or_create_histogram(name, description, labels):
+        try:
+            return REGISTRY._names_to_collectors[name]
+        except KeyError:
+            return Histogram(name, description, labels)
+    
+    def get_or_create_gauge(name, description):
+        try:
+            return REGISTRY._names_to_collectors[name]
+        except KeyError:
+            return Gauge(name, description)
+            
 except ImportError:
     MONITORING_AVAILABLE = False
     # Create dummy classes for monitoring
@@ -66,6 +86,15 @@ except ImportError:
         def dec(self): pass
 
     def start_http_server(port): pass
+    
+    def get_or_create_counter(name, description, labels):
+        return Counter(name, description, labels)
+        
+    def get_or_create_histogram(name, description, labels):
+        return Histogram(name, description, labels)
+        
+    def get_or_create_gauge(name, description):
+        return Gauge(name, description)
 
 # Configure production logging
 logging.basicConfig(
@@ -78,11 +107,19 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Prometheus metrics
-TOOL_CALLS = Counter('mcp_tool_calls_total', 'Total MCP tool calls', ['tool_name', 'status'])
-TOOL_DURATION = Histogram('mcp_tool_duration_seconds', 'MCP tool execution time', ['tool_name'])
-ACTIVE_SESSIONS = Gauge('mcp_active_sessions', 'Number of active MCP sessions')
-ERROR_RATE = Counter('mcp_errors_total', 'Total MCP errors', ['error_type'])
+# Prometheus metrics with duplication prevention
+try:
+    TOOL_CALLS = get_or_create_counter('mcp_tool_calls_total', 'Total MCP tool calls', ['tool_name', 'status'])
+    TOOL_DURATION = get_or_create_histogram('mcp_tool_duration_seconds', 'MCP tool execution time', ['tool_name'])
+    ACTIVE_SESSIONS = get_or_create_gauge('mcp_active_sessions', 'Number of active MCP sessions')
+    ERROR_RATE = get_or_create_counter('mcp_errors_total', 'Total MCP errors', ['error_type'])
+except Exception as e:
+    logger.warning(f"Failed to initialize Prometheus metrics: {e}")
+    # Fallback to basic metrics
+    TOOL_CALLS = Counter('mcp_tool_calls_total', 'Total MCP tool calls', ['tool_name', 'status'])
+    TOOL_DURATION = Histogram('mcp_tool_duration_seconds', 'MCP tool execution time', ['tool_name'])
+    ACTIVE_SESSIONS = Gauge('mcp_active_sessions', 'Number of active MCP sessions')
+    ERROR_RATE = Counter('mcp_errors_total', 'Total MCP errors', ['error_type'])
 
 class MCPToolStatus(Enum):
     """Tool execution status"""

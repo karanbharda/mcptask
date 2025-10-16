@@ -122,7 +122,7 @@ class ProfessionalBuyLogic:
         # Professional thresholds - GENUINE for better opportunity capture with combined signals
         self.min_signals_required = config.get("min_buy_signals", 3)  # CORRECTED: 3 categories as per project requirements
         self.max_signals_required = config.get("max_buy_signals", 5)  # Maximum 5 categories
-        self.min_confidence_threshold = config.get("min_buy_confidence", 0.60)  # MODERATE: 60% for better signal generation
+        self.min_confidence_threshold = config.get("min_buy_confidence", 0.65)  # MODERATE: 65% for better signal generation
         self.min_weighted_score = config.get("min_weighted_buy_score", 0.15)  # MODERATE: 15% for better signal generation
         
         # GENUINE BUY LOGIC: Enhanced parameters for better entry timing
@@ -496,6 +496,11 @@ class ProfessionalBuyLogic:
         """Generate comprehensive buy signals with professional weighting - ONE signal per category"""
         signals = []
 
+        # Validate that we have meaningful data before proceeding
+        if not self._validate_analysis_data(technical_analysis, sentiment_analysis, ml_analysis):
+            logger.info("Insufficient or invalid analysis data, returning no signals")
+            return signals
+
         # Get dynamic category weights based on market regime
         dynamic_weights = self._get_dynamic_category_weights(market_context)
 
@@ -577,7 +582,7 @@ class ProfessionalBuyLogic:
         else:
             logger.info("No value signals generated")
 
-        # 3. Sentiment Signals - Combine all sentiment signals into one
+        # 3. Sentiment Analysis Signals - Combine all sentiment signals into one
         sentiment_signals = self._generate_sentiment_signals(sentiment_analysis, dynamic_weights["Sentiment"])
         if sentiment_signals:
             # Log sentiment signals for debugging
@@ -634,7 +639,7 @@ class ProfessionalBuyLogic:
                     strength=combined_strength,
                     weight=combined_weight,
                     triggered=True,
-                    reasoning=f"Combined ML signal from {len(triggered_ml_signals)} models",
+                    reasoning=f"Combined ML signal from {len(triggered_ml_signals)} indicators",
                     confidence=combined_confidence,
                     category="ML"
                 )
@@ -677,6 +682,35 @@ class ProfessionalBuyLogic:
             logger.info("No market signals generated")
 
         return signals
+
+    def _validate_analysis_data(self, technical_analysis: Dict, sentiment_analysis: Dict, ml_analysis: Dict) -> bool:
+        """Validate that we have meaningful analysis data before generating signals"""
+        # Check if we have any meaningful technical data
+        has_technical_data = (
+            technical_analysis and 
+            any(key not in ['current_price'] for key in technical_analysis.keys()) and
+            any(value != 0 and value != 50 for value in technical_analysis.values())
+        )
+        
+        # Check if we have any meaningful sentiment data
+        has_sentiment_data = (
+            sentiment_analysis and 
+            any(value != 0 for value in sentiment_analysis.values())
+        )
+        
+        # Check if we have any meaningful ML data
+        has_ml_data = (
+            ml_analysis and 
+            ml_analysis.get("success", False) and
+            any(value != 0 for value in ml_analysis.values())
+        )
+        
+        # If we don't have any meaningful data in any category, return False
+        if not (has_technical_data or has_sentiment_data or has_ml_data):
+            logger.info("No meaningful analysis data found in any category")
+            return False
+            
+        return True
 
     def _get_dynamic_category_weights(self, market_context: MarketContext) -> Dict[str, float]:
         """Dynamic weighting: Adjusts by market regime (bullish/bearish phases)"""
@@ -967,13 +1001,14 @@ class ProfessionalBuyLogic:
         rsi_5 = technical.get("rsi_5", 50)
 
         # MAINTAINED: Enhanced RSI thresholds for genuine opportunities
-        if rsi < 30 and rsi_14 < 35:  # Enhanced thresholds for genuine oversold conditions
+        # Only trigger RSI signal if we have valid RSI data (not default values)
+        if rsi < 30 and rsi_14 < 35 and rsi != 50:  # Enhanced thresholds for genuine oversold conditions
             # Enhanced divergence detection with multi-timeframe confirmation
             price_trend = self._check_price_rsi_divergence(stock.current_price, technical)
             
             # Enhanced strength calculation with timeframe confirmation
             rsi_confirmation = 1.0
-            if rsi_5 < rsi_14 < rsi:  # Multi-timeframe confirmation
+            if rsi_5 < rsi_14 < rsi and rsi_5 != 50 and rsi_14 != 50:  # Multi-timeframe confirmation
                 rsi_confirmation = 1.15  # Boost for strong confirmation
             
             strength = min((40 - rsi) / 25, 1.0) * self.signal_sensitivity_multiplier * rsi_confirmation  # Adjust scaling
@@ -1006,7 +1041,8 @@ class ProfessionalBuyLogic:
         macd_hist_prev = technical.get("macd_histogram_prev", 0)
 
         # MAINTAINED: Enhanced MACD threshold for genuine momentum
-        if macd > macd_signal and macd > 0.1:  # More moderate threshold for genuine bullish momentum
+        # Only trigger MACD signal if we have valid MACD data (not default zero values)
+        if macd > macd_signal and macd > 0.1 and macd != 0 and macd_signal != 0:  # More moderate threshold for genuine bullish momentum
             # Enhanced histogram analysis with momentum confirmation
             hist_expansion = macd_hist > macd_hist_prev
             hist_momentum = (macd_hist - macd_hist_prev) / abs(macd_hist_prev) if macd_hist_prev != 0 else 0
@@ -1042,10 +1078,12 @@ class ProfessionalBuyLogic:
         sma_200 = technical.get("sma_200", stock.current_price)
         
         # MAINTAINED: Enhanced condition to ensure genuine support
-        if stock.current_price > sma_20 * 1.01:  # Enhanced threshold for genuine support confirmation
+        # Only trigger MA signal if we have valid SMA data (not all equal to current price)
+        if (stock.current_price > sma_20 * 1.01 and 
+            (sma_20 != stock.current_price or sma_50 != stock.current_price or sma_200 != stock.current_price)):
             # Enhanced with multi-MA confirmation
             ma_confirmation = 1.0
-            if sma_20 > sma_50 > sma_200:  # Bullish MA alignment
+            if sma_20 > sma_50 > sma_200 and sma_20 != sma_50 and sma_50 != sma_200:  # Bullish MA alignment
                 ma_confirmation = 1.15  # Boost for alignment
             
             strength = (stock.current_price - sma_20 * 1.005) / (sma_20 * 0.03) * ma_confirmation  # Enhanced scaling
@@ -1064,10 +1102,12 @@ class ProfessionalBuyLogic:
         volume_ratio = technical.get("volume_ratio", 1.0)
         
         # MAINTAINED: Strict support bounce condition
-        if support > 0 and stock.current_price > support * 1.01:  # More moderate threshold for genuine support bounce
+        # Only trigger support signal if we have valid support data (not default value)
+        if (support > 0 and stock.current_price > support * 1.01 and 
+            support != stock.current_price * 1.1):
             # Enhanced with volume confirmation
             volume_confirmation = 1.0
-            if volume_ratio > 1.5:  # Above average volume
+            if volume_ratio > 1.5 and volume_ratio != 1.0:  # Above average volume
                 volume_confirmation = 1.2  # Boost for volume confirmation
             
             strength = (stock.current_price - support) / support * volume_confirmation
@@ -1086,10 +1126,12 @@ class ProfessionalBuyLogic:
         atr = stock.atr if hasattr(stock, 'atr') else (stock.current_price * 0.01)  # Default 1% ATR
         
         # MAINTAINED: Strict breakout detection
-        if stock.current_price > resistance * 1.01:  # More moderate threshold for genuine breakout
+        # Only trigger breakout signal if we have valid resistance data (not default value)
+        if (stock.current_price > resistance * 1.01 and 
+            resistance != stock.current_price * 0.9):
             # Enhanced with volatility confirmation
             volatility_confirmation = 1.0
-            if atr > (stock.current_price * 0.015):  # High volatility breakout
+            if atr > (stock.current_price * 0.015) and atr != (stock.current_price * 0.01):  # High volatility breakout
                 volatility_confirmation = 1.15  # Boost for volatility confirmation
             
             strength = (stock.current_price - resistance) / resistance * volatility_confirmation
@@ -1342,81 +1384,24 @@ class ProfessionalBuyLogic:
         """Generate sophisticated value-based buy signals with fundamental analysis"""
         signals = []
 
-        # PEG Ratio Analysis (P/E adjusted for growth) with sector comparison
-        # Ensure values are properly converted to floats
-        pe_ratio = float(stock.price_to_earnings) if not isinstance(stock.price_to_earnings, (int, float)) else stock.price_to_earnings
-        eps_growth = stock.earnings_growth if hasattr(stock, 'earnings_growth') else 0.05  # Default 5% growth
-        eps_growth = float(eps_growth) if not isinstance(eps_growth, (int, float)) else eps_growth
-        sector_pe = stock.sector_pe if hasattr(stock, 'sector_pe') else 20  # Default sector PE
-        sector_pe = float(sector_pe) if not isinstance(sector_pe, (int, float)) else sector_pe
-
-        if pe_ratio > 0 and eps_growth > 0:
-            peg_ratio = pe_ratio / (eps_growth * 100)  # Convert to percentage
-            # Enhanced with sector comparison
-            sector_peg = sector_pe / (eps_growth * 100) if eps_growth > 0 else 1.0
-            peg_discount = (sector_peg - peg_ratio) / sector_peg if sector_peg > 0 else 0
+        # Price-to-Book Ratio Analysis with sector comparison
+        pb_ratio = stock.price_to_book if hasattr(stock, 'price_to_book') else 2.0
+        roe = stock.return_on_equity if hasattr(stock, 'return_on_equity') else 0.10
+        sector_pb = stock.sector_pe if hasattr(stock, 'sector_pe') else 20.0  # Using sector_pe as proxy
+        
+        # Only trigger P/B signal if we have valid data (not default values)
+        if pb_ratio < 1.5 and pb_ratio != 2.0:  # Enhanced threshold for genuine value opportunity
+            # Enhanced with ROE quality check
+            roe_quality = 1.0
+            if roe > 0.15 and roe != 0.10:  # High ROE quality
+                roe_quality = 1.2  # Boost for quality
             
-            # ENHANCED: More flexible threshold with additional validation
-            if peg_ratio < 1.0:  # Increased threshold but with additional validation
-                # Enhanced with sector discount
-                sector_boost = 1.0
-                if peg_discount > 0.15:  # Slightly reduced sector discount requirement
-                    sector_boost = 1.2  # Boost for sector discount
-                
-                strength = min((0.8 - peg_ratio) / 0.8, 1.0) * sector_boost
-                signals.append(BuySignal(
-                    name="attractive_peg_ratio",
-                    strength=strength,
-                    weight=category_weight * 0.12,
-                    triggered=True,
-                    reasoning=f"Attractive PEG ratio: {peg_ratio:.2f} (P/E: {pe_ratio:.1f}, Growth: {eps_growth:.1%}, Sector discount: {peg_discount:.1%})",
-                    confidence=0.70,  # Enhanced confidence
-                    category="Value"
-                ))  
-
-        # Enhanced P/E Analysis with sector comparison and growth adjustment
-        # ENHANCED: More flexible threshold with additional validation
-        if 0 < pe_ratio < 18:  # Increased threshold but with additional validation
-            # Check if P/E is significantly below sector average
-            pe_discount = (sector_pe - pe_ratio) / sector_pe if sector_pe > 0 else 0
-
-            # Enhanced with growth adjustment
-            growth_adjustment = 1.0
-            if eps_growth > 0.08:  # Slightly reduced growth requirement
-                growth_adjustment = 1.15  # Boost for high growth
-
-            # ENHANCED: More flexible threshold with additional validation
-            if pe_discount > 0.25:  # Slightly reduced discount requirement
-                strength = min(pe_discount, 1.0) * growth_adjustment
-                signals.append(BuySignal(
-                    name="low_pe_ratio",
-                    strength=strength,
-                    weight=category_weight * 0.10,
-                    triggered=True,
-                    reasoning=f"Low P/E ratio: {pe_ratio:.1f} (vs sector avg {sector_pe:.1f}, growth adjusted: {growth_adjustment:.2f})",
-                    confidence=0.65,  # Enhanced confidence
-                    category="Value"
-                ))
-
-        # Enhanced P/B Analysis with ROE consideration and industry comparison
-        # Ensure values are properly converted to floats
-        pb_ratio = float(stock.price_to_book) if not isinstance(stock.price_to_book, (int, float)) else stock.price_to_book
-        roe = stock.return_on_equity if hasattr(stock, 'return_on_equity') else 0.10  # Default 10% ROE
-        roe = float(roe) if not isinstance(roe, (int, float)) else roe
-
-        # ENHANCED: More flexible P/B threshold with additional validation
-        if 0 < pb_ratio < 1.8:  # Increased threshold but with additional validation
-            # Calculate justified P/B based on ROE with industry comparison
-            justified_pb = roe / 0.15  # Strict required return
+            # Calculate justified P/B based on ROE
+            justified_pb = roe * 10  # Simplified justified P/B calculation
             pb_discount = (justified_pb - pb_ratio) / justified_pb if justified_pb > 0 else 0
             
-            # Enhanced with ROE quality
-            roe_quality = 1.0
-            if roe > 0.12:  # Slightly reduced ROE requirement
-                roe_quality = 1.15  # Boost for high ROE
-
             # ENHANCED: More flexible discount threshold with additional validation
-            if pb_discount > 0.15:  # Slightly reduced discount requirement
+            if pb_discount > 0.15 and pb_discount <= 1.0:  # Slightly reduced discount requirement
                 strength = min(pb_discount, 1.0) * roe_quality
                 signals.append(BuySignal(
                     name="low_pb_ratio",
@@ -1435,59 +1420,66 @@ class ProfessionalBuyLogic:
         debt_equity = stock.debt_to_equity if hasattr(stock, 'debt_to_equity') else 0.5
         debt_equity = float(debt_equity) if not isinstance(debt_equity, (int, float)) else debt_equity
 
-        # ENHANCED: More flexible FCF yield threshold with additional validation
-        if fcf_yield > 0.06:  # Slightly reduced threshold but with additional validation
-            # Enhanced with debt consideration
-            debt_adjustment = 1.0
-            if debt_equity < 0.4:  # Slightly increased debt threshold
-                debt_adjustment = 1.2  # Boost for low debt
+        # Only trigger FCF signal if we have valid data (not default values)
+        if fcf_yield > 0.06 and fcf_yield != 0.05:  # Enhanced threshold for genuine FCF yield
+            # Enhanced with debt quality check
+            debt_quality = 1.0
+            if debt_equity < 0.3 and debt_equity != 0.5:  # Low debt quality
+                debt_quality = 1.15  # Boost for quality
             
-            strength = min(fcf_yield / 0.20, 1.0) * debt_adjustment  # Original scaling
+            strength = min(fcf_yield / 0.15, 1.0) * debt_quality
             signals.append(BuySignal(
                 name="high_fcf_yield",
                 strength=strength,
-                weight=category_weight * 0.11,
-                triggered=True,
-                reasoning=f"High free cash flow yield: {fcf_yield:.1%} with debt quality adjustment ({debt_equity:.2f})",
-                confidence=0.70,  # Enhanced confidence
-                category="Value"
-            ))
-
-        # Debt-to-Equity Health Check with industry comparison
-        # Ensure values are properly converted to floats
-        # Already defined above
-
-        # ENHANCED: More flexible debt threshold with additional validation
-        if debt_equity < 0.20:  # Slightly increased threshold but with additional validation
-            # Enhanced with industry comparison
-            industry_avg_debt = 0.5  # Default industry average
-            debt_quality = 1.0
-            if debt_equity < (industry_avg_debt * 0.6):  # Slightly reduced requirement
-                debt_quality = 1.15  # Boost for superior debt position
-            
-            strength = min((0.15 - debt_equity) / 0.15, 1.0) * debt_quality
-            signals.append(BuySignal(
-                name="healthy_balance_sheet",
-                strength=strength,
                 weight=category_weight * 0.08,
                 triggered=True,
-                reasoning=f"Healthy debt-to-equity ratio: {debt_equity:.2f} (industry comparison: {industry_avg_debt:.2f})",
+                reasoning=f"High FCF yield: {fcf_yield:.1%} with debt quality boost ({debt_quality:.2f})",
                 confidence=0.60,  # Enhanced confidence
                 category="Value"
             ))
 
-        # Dividend Sustainability (for dividend stocks) with payout quality
+        # Price-to-Earnings Ratio Analysis with growth consideration
+        pe_ratio = stock.price_to_earnings if hasattr(stock, 'price_to_earnings') else 15.0
+        earnings_growth = stock.earnings_growth if hasattr(stock, 'earnings_growth') else 0.05
+        sector_pe = stock.sector_pe if hasattr(stock, 'sector_pe') else 20.0
+
+        # Only trigger P/E signal if we have valid data (not default values)
+        if pe_ratio < 15 and pe_ratio != 15.0:  # Enhanced threshold for genuine value
+            # Enhanced with growth adjustment
+            growth_adjustment = 1.0
+            if earnings_growth > 0.10 and earnings_growth != 0.05:  # Strong growth
+                growth_adjustment = 1.2  # Boost for growth
+            
+            # Calculate PEG ratio
+            peg_ratio = pe_ratio / (earnings_growth * 100) if earnings_growth > 0 else pe_ratio
+            pe_discount = (sector_pe - pe_ratio) / sector_pe if sector_pe > 0 else 0
+            
+            # ENHANCED: More flexible P/E thresholds with additional validation
+            if pe_discount > 0.20 and pe_discount <= 1.0 and peg_ratio < 1.5:  # Slightly relaxed thresholds but with additional validation
+                strength = min(pe_discount * growth_adjustment, 1.0)
+                signals.append(BuySignal(
+                    name="low_pe_ratio",
+                    strength=strength,
+                    weight=category_weight * 0.10,
+                    triggered=True,
+                    reasoning=f"Low P/E ratio: {pe_ratio:.1f} (PEG: {peg_ratio:.2f}, growth: {earnings_growth:.1%}, discount: {pe_discount:.1%})",
+                    confidence=0.70,  # Enhanced confidence
+                    category="Value"
+                ))
+
+        # Dividend Yield Analysis with payout sustainability
         # Ensure values are properly converted to floats
-        dividend_yield = stock.dividend_yield if hasattr(stock, 'dividend_yield') else 0
+        dividend_yield = stock.dividend_yield if hasattr(stock, 'dividend_yield') else 0.0
         dividend_yield = float(dividend_yield) if not isinstance(dividend_yield, (int, float)) else dividend_yield
-        payout_ratio = stock.payout_ratio if hasattr(stock, 'payout_ratio') else 0
+        payout_ratio = stock.payout_ratio if hasattr(stock, 'payout_ratio') else 0.0
         payout_ratio = float(payout_ratio) if not isinstance(payout_ratio, (int, float)) else payout_ratio
 
         # ENHANCED: More flexible dividend thresholds with additional validation
-        if dividend_yield > 0.015 and payout_ratio < 0.6:  # Slightly relaxed thresholds but with additional validation
+        # Only trigger dividend signal if we have valid data (not default zero values)
+        if dividend_yield > 0.015 and dividend_yield != 0.0 and payout_ratio < 0.6 and payout_ratio != 0.0:  # Slightly relaxed thresholds but with additional validation
             # Enhanced with payout quality
             payout_quality = 1.0
-            if payout_ratio < 0.35:  # Slightly increased payout requirement
+            if payout_ratio < 0.35 and payout_ratio != 0.0:  # Slightly increased payout requirement
                 payout_quality = 1.15  # Boost for quality payout
             
             strength = min((dividend_yield * (1 - payout_ratio / 0.6)) / 0.07, 1.0) * payout_quality
@@ -1507,10 +1499,11 @@ class ProfessionalBuyLogic:
         earnings_quality = float(earnings_quality) if not isinstance(earnings_quality, (int, float)) else earnings_quality
 
         # ENHANCED: More flexible earnings quality threshold with additional validation
-        if earnings_quality > 0.65:  # Slightly reduced threshold but with additional validation
+        # Only trigger earnings quality signal if we have valid data (not default value)
+        if earnings_quality > 0.65 and earnings_quality != 0.5:  # Slightly reduced threshold but with additional validation
             # Enhanced with consistency check
             consistency_boost = 1.0
-            if hasattr(stock, 'earnings_consistency') and stock.earnings_consistency > 0.85:  # Slightly reduced consistency requirement
+            if hasattr(stock, 'earnings_consistency') and stock.earnings_consistency > 0.85 and stock.earnings_consistency != 0.5:  # Slightly reduced consistency requirement
                 consistency_boost = 1.15  # Boost for consistency
             
             strength = min(earnings_quality / 0.95, 1.0) * consistency_boost
@@ -1530,10 +1523,11 @@ class ProfessionalBuyLogic:
         insider_ownership = float(insider_ownership) if not isinstance(insider_ownership, (int, float)) else insider_ownership
 
         # ENHANCED: More flexible insider ownership threshold with additional validation
-        if insider_ownership > 0.08:  # Slightly reduced threshold but with additional validation
+        # Only trigger insider ownership signal if we have valid data (not default zero value)
+        if insider_ownership > 0.08 and insider_ownership != 0:  # Slightly reduced threshold but with additional validation
             # Enhanced with recent activity
             recent_activity = 1.0
-            if hasattr(stock, 'recent_insider_activity') and stock.recent_insider_activity > 0.04:  # Slightly reduced activity requirement
+            if hasattr(stock, 'recent_insider_activity') and stock.recent_insider_activity > 0.04 and stock.recent_insider_activity != 0:  # Slightly reduced activity requirement
                 recent_activity = 1.2  # Boost for recent activity
             
             strength = min(insider_ownership / 0.25, 1.0) * recent_activity  # Original scaling
@@ -1849,306 +1843,356 @@ class ProfessionalBuyLogic:
 
         return signals
 
-    def _generate_ml_signals(self, ml_analysis: Dict, category_weight: float = 0.20) -> List[BuySignal]:
-        """Generate ML/AI-based buy signals with confidence weighting and validation"""
+    def _generate_sentiment_signals(self, sentiment: Dict, category_weight: float = 0.20) -> List[BuySignal]:
+        """Generate enhanced sentiment-based buy signals with impact scoring"""
         signals = []
 
-        # GENUINE FIX: Handle different ML data structures and missing data gracefully
-        
-        # Enhanced ML Prediction with ensemble confidence and validation
-        # Handle different possible keys for ML prediction
-        ml_prediction = (ml_analysis.get("prediction_direction", 0) or 
-                        ml_analysis.get("predicted_direction", 0) or
-                        ml_analysis.get("direction", 0))
-        
-        # Handle different possible keys for ML confidence
-        ml_confidence = (ml_analysis.get("confidence", 0.5) or
-                        ml_analysis.get("model_confidence", 0.5) or
-                        ml_analysis.get("prediction_confidence", 0.5))
-        
-        # Handle different possible keys for model accuracy
-        model_accuracy = (ml_analysis.get("model_accuracy", 0.7) or
-                         ml_analysis.get("accuracy", 0.7) or
-                         ml_analysis.get("r2_score", 0.7))
+        # Enhanced Sentiment Analysis with multi-source scoring
+        sentiment_score = sentiment.get("composite_sentiment_score", 0)
+        news_sentiment = sentiment.get("news_sentiment", 0)
+        social_sentiment = sentiment.get("social_sentiment", 0)
+        analyst_sentiment = sentiment.get("analyst_sentiment", 0)
 
-        # Check if ML analysis was successful
-        ml_success = ml_analysis.get("success", True)  # Default to True if not specified
-        
-        # GENUINE BUY LOGIC: Normalize ML values to prevent extreme inflation
-        # Handle the case where ML values are extremely large
-        if isinstance(ml_prediction, (int, float)) and abs(ml_prediction) > 1000:
-            # Normalize extremely large values
-            ml_prediction = np.sign(ml_prediction) * min(abs(ml_prediction) / 1000000, 1.0)
-            logger.warning(f"ML prediction value normalized from {ml_analysis.get('prediction_direction', 0)} to {ml_prediction}")
-        
-        if isinstance(ml_confidence, (int, float)) and ml_confidence > 1000:
-            # Normalize extremely large confidence values
-            ml_confidence = min(ml_confidence / 1000000, 1.0)
-            logger.warning(f"ML confidence value normalized from {ml_analysis.get('confidence', 0)} to {ml_confidence}")
-        
-        # Cap confidence and accuracy values to prevent extreme values
-        ml_confidence = min(ml_confidence, 1.0)
-        model_accuracy = min(model_accuracy, 1.0)
-        
-        # ENHANCED: More flexible ML prediction threshold with additional validation
-        if ml_success and ml_prediction > 0.005:  # Lowered threshold but with additional validation
-            # Calculate weighted confidence based on model accuracy and prediction strength
-            prediction_strength = abs(ml_prediction)
-            weighted_confidence = (ml_confidence * 0.6) + (model_accuracy * 0.4)  # Weighted ensemble
-            # Cap weighted confidence
-            weighted_confidence = min(weighted_confidence, 1.0)
-
-            # Enhanced boost for strong predictions from accurate models with validation
-            accuracy_boost = 1.0
-            if model_accuracy > 0.85:  # Very high accuracy
-                accuracy_boost = 1.25  # Enhanced boost
-            elif model_accuracy > 0.75:  # High accuracy
-                accuracy_boost = 1.15  # Standard boost
-            elif model_accuracy > 0.65:  # Moderate accuracy
-                accuracy_boost = 1.05  # Small boost
+        # MAINTAINED: Strict positive sentiment threshold
+        # Only trigger sentiment signal if we have valid data (not default zero values)
+        if sentiment_score > 0.4 and sentiment_score != 0:  # Enhanced threshold for genuine positive sentiment
+            # Enhanced with source confirmation
+            source_confirmation = 1.0
+            if news_sentiment > 0.3 and social_sentiment > 0.3 and news_sentiment != 0 and social_sentiment != 0:  # Multi-source confirmation
+                source_confirmation = 1.2  # Boost for confirmation
             
-            # Enhanced with recent performance validation
-            recent_performance = ml_analysis.get("recent_performance", 1.0)
-            performance_boost = 1.0
-            if recent_performance > 1.1:  # Outperforming recent trends
-                performance_boost = 1.15  # Boost for recent performance
-
-            strength = min(prediction_strength / 0.06, 1.0) * accuracy_boost * performance_boost * self.signal_sensitivity_multiplier  # Enhanced scaling
+            strength = min(sentiment_score / 0.8, 1.0) * source_confirmation  # Enhanced scaling
+            
+            # Enhanced reasoning with source breakdown
+            reasoning_parts = [f"Composite sentiment score: {sentiment_score:.2f}"]
+            if news_sentiment != 0:
+                reasoning_parts.append(f"News: {news_sentiment:.2f}")
+            if social_sentiment != 0:
+                reasoning_parts.append(f"Social: {social_sentiment:.2f}")
+            if analyst_sentiment != 0:
+                reasoning_parts.append(f"Analyst: {analyst_sentiment:.2f}")
+            
+            reasoning = " | ".join(reasoning_parts)
+            if source_confirmation > 1.0:
+                reasoning += f" (multi-source confirmation boost: {source_confirmation:.2f})"
 
             signals.append(BuySignal(
-                name="ml_bullish_prediction",
+                name="positive_sentiment",
                 strength=strength,
-                weight=category_weight * (0.15 + self.ml_signal_weight_boost),
+                weight=category_weight * 0.15,
                 triggered=True,
-                confidence=min(weighted_confidence * 1.1, 1.0),  # Enhanced confidence
-                reasoning=f"ML prediction: {ml_prediction:.1%} (confidence: {ml_confidence:.2f}, accuracy: {model_accuracy:.2f}, recent perf: {recent_performance:.2f})",
-                category="ML"
+                reasoning=reasoning,
+                confidence=0.70,  # INCREASED: Higher confidence for stronger signals (was 0.60)
+                category="Sentiment"
             ))
 
-        # Multi-model ensemble signal with diversity and consistency
-        ensemble_prediction = (ml_analysis.get("ensemble_prediction", 0) or
-                              ml_analysis.get("ensemble_direction", 0))
-        ensemble_models = (ml_analysis.get("ensemble_models_count", 1) or
-                          ml_analysis.get("models_count", 1))
-        model_diversity = ml_analysis.get("model_diversity_score", 0.5)  # Diversity of model types
-        ensemble_consistency = ml_analysis.get("ensemble_consistency", 0.7)  # Agreement among models
-
-        # GENUINE BUY LOGIC: Normalize ensemble values
-        if isinstance(ensemble_prediction, (int, float)) and abs(ensemble_prediction) > 1000:
-            ensemble_prediction = np.sign(ensemble_prediction) * min(abs(ensemble_prediction) / 1000000, 1.0)
-            logger.warning(f"Ensemble prediction normalized from {ml_analysis.get('ensemble_prediction', 0)} to {ensemble_prediction}")
-
-        # ENHANCED: More flexible ensemble threshold with additional validation
-        if ensemble_prediction > 0.01 and ensemble_models > 1:  # Lowered thresholds but with additional validation
-            # Enhanced with diversity and consistency
-            diversity_boost = 1.0
-            if model_diversity > 0.7:  # High diversity
-                diversity_boost = 1.2  # Boost for diversity
+        # Enhanced Negative Sentiment Protection (contrarian indicator) with confirmation
+        # MAINTAINED: Strict negative sentiment threshold
+        # Only trigger negative sentiment signal if we have valid data (not default zero values)
+        if sentiment_score < -0.3 and sentiment_score != 0:  # More moderate threshold for genuine contrarian opportunity
+            # Enhanced with confirmation signals
+            confirmation_boost = 1.0
+            if sentiment.get("extreme_negative_confirmed", False) and sentiment.get("extreme_negative_confirmed") != False:  # Confirmed extreme negative
+                confirmation_boost = 1.2  # Boost for confirmation
             
-            consistency_boost = 1.0
-            if ensemble_consistency > 0.8:  # High consistency
-                consistency_boost = 1.15  # Boost for consistency
-            
-            # Higher confidence for multi-model agreement
-            model_agreement = min(ensemble_models / 5, 1.0)  # Adjust scaling
-            strength = min(abs(ensemble_prediction) / 0.07, 1.0) * (1 + model_agreement * 0.2) * diversity_boost * consistency_boost  # Enhanced scaling
-
+            strength = min(abs(sentiment_score) / 0.8, 1.0) * confirmation_boost  # Enhanced scaling
             signals.append(BuySignal(
-                name="ensemble_bullish_consensus",
+                name="negative_sentiment_extreme",
                 strength=strength,
-                weight=category_weight * (0.12 + self.ml_signal_weight_boost),
+                weight=category_weight * 0.10,
                 triggered=True,
-                confidence=min(ml_analysis.get("ensemble_confidence", 0.6) * 1.1, 1.0),  # Enhanced confidence
-                reasoning=f"Multi-model consensus: {ensemble_prediction:.1%} ({ensemble_models} models, diversity: {model_diversity:.2f}, consistency: {ensemble_consistency:.2f})",
-                category="ML"
+                reasoning=f"Extreme negative sentiment: {sentiment_score:.2f} (contrarian opportunity) with confirmation ({confirmation_boost:.2f})",
+                confidence=0.65,  # Enhanced confidence
+                category="Sentiment"
             ))
 
-        # Enhanced RL recommendation with action confidence and performance history
-        rl_recommendation = (ml_analysis.get("rl_recommendation", "HOLD") or
-                            ml_analysis.get("reinforcement_learning_recommendation", "HOLD"))
-        rl_confidence = (ml_analysis.get("rl_confidence", 0.5) or
-                        ml_analysis.get("reinforcement_learning_confidence", 0.5))
-        rl_sharpe_ratio = (ml_analysis.get("rl_sharpe_ratio", 0.5) or
-                          ml_analysis.get("reinforcement_learning_sharpe", 0.5))
-        rl_performance_history = ml_analysis.get("rl_performance_history", [])  # Historical performance
+        # Enhanced Insider Trading Signal Aggregation with timing and size
+        insider_activity = sentiment.get("insider_activity_score", 0)
+        recent_insider_buys = sentiment.get("recent_insider_buys", 0)
+        insider_timing = sentiment.get("insider_timing_score", 0.5)  # Timing quality score
+        insider_size = sentiment.get("insider_transaction_size", 0.5)  # Relative transaction size
 
-        # Cap RL values
-        rl_confidence = min(rl_confidence, 1.0)
-        rl_sharpe_ratio = min(rl_sharpe_ratio, 1.0)
-
-        # ENHANCED: More flexible RL recommendation thresholds
-        if rl_recommendation in ["BUY", "STRONG_BUY"] and rl_confidence > 0.3:  # Lowered confidence threshold
-            # Enhanced boost for strong recommendations from high-performing strategies
-            performance_boost = 1.0
-            if rl_sharpe_ratio > 0.8:  # Very high Sharpe ratio
-                performance_boost = 1.3  # Enhanced boost
-            elif rl_sharpe_ratio > 0.6:  # High Sharpe ratio
-                performance_boost = 1.15  # Standard boost
+        # MAINTAINED: Strict insider activity threshold
+        # Only trigger insider activity signal if we have valid data (not default zero values)
+        if (insider_activity > 0.5 and recent_insider_buys > 2 and 
+            insider_activity != 0 and recent_insider_buys != 0):  # Strict thresholds for genuine insider activity
+            # Enhanced with timing and size
+            timing_boost = 1.0
+            if insider_timing > 0.7 and insider_timing != 0.5:  # Good timing
+                timing_boost = 1.15  # Boost for timing
             
-            # Enhanced with historical consistency
-            history_consistency = 1.0
-            if len(rl_performance_history) > 5:
-                positive_periods = sum(1 for perf in rl_performance_history[-5:] if perf > 0)
-                history_consistency = 1.0 + (positive_periods / 5) * 0.2  # Up to 20% boost
+            size_boost = 1.0
+            if insider_size > 0.6 and insider_size != 0.5:  # Large transactions
+                size_boost = 1.1  # Boost for size
             
-            confidence_multiplier = 1.3 if rl_recommendation == "STRONG_BUY" else 1.1  # Enhanced values
-
-            strength = rl_confidence * performance_boost * history_consistency * self.signal_sensitivity_multiplier
-
+            strength = min((insider_activity * recent_insider_buys) / 10, 1.0) * timing_boost * size_boost  # Enhanced scaling
             signals.append(BuySignal(
-                name="rl_buy_recommendation",
-                strength=strength,
-                weight=category_weight * (0.10 + self.ml_signal_weight_boost * 0.5),
-                triggered=True,
-                confidence=min(rl_confidence * confidence_multiplier, 1.0),  # Enhanced confidence
-                reasoning=f"RL recommendation: {rl_recommendation} (confidence: {rl_confidence:.2f}, Sharpe: {rl_sharpe_ratio:.2f}, history consistency: {history_consistency:.2f})",
-                category="ML"
-            ))
-
-        # Feature importance-based signal with stability and predictive power
-        feature_importance = ml_analysis.get("feature_importance_score", 0)
-        key_features = ml_analysis.get("key_bullish_features", [])
-        feature_stability = ml_analysis.get("feature_stability_score", 0.5)  # Stability of feature importance
-        predictive_power = ml_analysis.get("predictive_power_score", 0.5)  # Predictive power of features
-
-        # Cap feature importance
-        feature_importance = min(feature_importance, 1.0)
-
-        # ENHANCED: More flexible feature importance threshold
-        if feature_importance > 0.5 and len(key_features) > 0:  # Lowered thresholds but with additional validation
-            # Enhanced with stability and predictive power
-            stability_boost = 1.0
-            if feature_stability > 0.8:  # High stability
-                stability_boost = 1.2  # Boost for stability
-            
-            power_boost = 1.0
-            if predictive_power > 0.7:  # High predictive power
-                power_boost = 1.15  # Boost for power
-            
-            # Weight by number of important features
-            feature_boost = min(len(key_features) / 8, 1.0)  # Adjust scaling
-            strength = min(feature_importance / 0.95, 1.0) * (1 + feature_boost * 0.2) * stability_boost * power_boost  # Enhanced scaling
-
-            signals.append(BuySignal(
-                name="key_feature_alignment",
-                strength=strength,
-                weight=category_weight * 0.08,
-                triggered=True,
-                confidence=min(feature_importance * 1.1, 1.0),  # Enhanced confidence
-                reasoning=f"Key features aligned: {feature_importance:.2f} (features: {len(key_features)}, stability: {feature_stability:.2f}, power: {predictive_power:.2f})",
-                category="ML"
-            ))
-
-        # Cross-validation score signal with robustness and generalization
-        cv_score = ml_analysis.get("cross_validation_score", 0)
-        backtest_performance = ml_analysis.get("backtest_performance", 0)
-        robustness_score = ml_analysis.get("robustness_score", 0.5)  # Model robustness
-        generalization_score = ml_analysis.get("generalization_score", 0.5)  # Model generalization
-
-        # Cap scores
-        cv_score = min(cv_score, 1.0)
-        backtest_performance = min(backtest_performance, 1.0)
-
-        # ENHANCED: More flexible validation thresholds
-        if cv_score > 0.55 and backtest_performance > 0.45:  # Lowered thresholds but with additional validation
-            # Enhanced with robustness and generalization
-            robustness_boost = 1.0
-            if robustness_score > 0.8:  # High robustness
-                robustness_boost = 1.15  # Boost for robustness
-            
-            generalization_boost = 1.0
-            if generalization_score > 0.7:  # Good generalization
-                generalization_boost = 1.1  # Boost for generalization
-            
-            # Combined validation metric
-            validation_score = (cv_score * 0.6) + (backtest_performance * 0.4)
-            strength = min(validation_score / 0.8, 1.0) * robustness_boost * generalization_boost  # Enhanced scaling
-
-            signals.append(BuySignal(
-                name="validated_ml_signal",
+                name="insider_buying_activity",
                 strength=strength,
                 weight=category_weight * 0.09,
                 triggered=True,
-                confidence=min(validation_score * 1.1, 1.0),  # Enhanced confidence
-                reasoning=f"Validated ML signal: CV {cv_score:.2f}, Backtest {backtest_performance:.2f} (robustness: {robustness_score:.2f}, generalization: {generalization_score:.2f})",
+                reasoning=f"Insider buying activity: {insider_activity:.2f} (recent buys: {recent_insider_buys}, timing: {insider_timing:.2f}, size: {insider_size:.2f})",
+                confidence=0.65,  # Enhanced confidence
+                category="Sentiment"
+            ))
+
+        # Enhanced Put/Call Ratio (contrarian sentiment) with trend and volume
+        pc_ratio = sentiment.get("pc_ratio", 1.0)
+        pc_trend = sentiment.get("pc_trend", 0)
+        pc_volume = sentiment.get("pc_volume", 1000)  # Put/call volume
+
+        # MAINTAINED: Strict put volume threshold
+        # Only trigger P/C ratio signal if we have valid data (not default values)
+        if pc_ratio > 1.4 and pc_ratio != 1.0:  # Strict threshold for genuine fear indicator
+            # Enhanced with trend and volume confirmation
+            trend_boost = 1.0
+            if pc_trend > 0.1 and pc_trend != 0:  # Increasing fear trend
+                trend_boost = 1.1  # Boost for trend
+            
+            volume_boost = 1.0
+            if pc_volume > 5000 and pc_volume != 1000:  # High volume
+                volume_boost = 1.15  # Boost for volume
+
+            strength = min((pc_ratio - 1.0) / 0.7, 1.0) * trend_boost * volume_boost  # Enhanced scaling
+
+            reasoning = f"High Put/Call ratio ({pc_ratio:.3f}) indicates fear"
+            if pc_trend > 0.1 and pc_trend != 0:
+                reasoning += f" (increasing fear trend: {pc_trend:.2f})"
+            if pc_volume > 5000 and pc_volume != 1000:
+                reasoning += f" (high volume: {pc_volume})"
+
+            signals.append(BuySignal(
+                name="high_put_call_ratio",
+                strength=strength,
+                weight=category_weight * 0.12,
+                triggered=True,
+                reasoning=reasoning,
+                confidence=0.70,  # Enhanced confidence
+                category="Sentiment"
+            ))
+
+        # Short Interest Trend (contrarian indicator) with momentum and size
+        short_interest = sentiment.get("short_interest_pct", 0)
+        short_trend = sentiment.get("short_trend", 0)
+        short_momentum = sentiment.get("short_momentum", 0)  # Momentum in short interest changes
+
+        # MAINTAINED: Strict short interest thresholds
+        # Only trigger short interest signal if we have valid data (not default zero values)
+        if (short_interest > 0.10 and short_trend < -0.04 and 
+            short_interest != 0 and short_trend != 0):  # Strict thresholds for genuine short interest opportunity
+            # Enhanced with momentum
+            momentum_boost = 1.0
+            if short_momentum < -0.1 and short_momentum != 0:  # Strong declining momentum
+                momentum_boost = 1.2  # Boost for momentum
+            
+            strength = min((short_interest * abs(short_trend)) / 0.004, 1.0) * momentum_boost  # Enhanced scaling
+            signals.append(BuySignal(
+                name="declining_short_interest",
+                strength=strength,
+                weight=category_weight * 0.08,
+                triggered=True,
+                reasoning=f"High short interest {short_interest:.1%} with declining trend ({short_trend:.3f}) and momentum ({short_momentum:.3f})",
+                confidence=0.60,  # Enhanced confidence
+                category="Sentiment"
+            ))
+
+        return signals
+
+    def _generate_ml_signals(self, ml_analysis: Dict, category_weight: float = 0.20) -> List[BuySignal]:
+        """Generate ML/AI-based buy signals with confidence weighting and validation"""
+        signals = []
+        
+        # Log input data for debugging
+        logger.debug(f"ML Analysis input: {list(ml_analysis.keys()) if ml_analysis else 'None'}")
+        
+        # Check if ML analysis is available and successful
+        if not ml_analysis or not ml_analysis.get("success", False):
+            logger.info("ML analysis not available or unsuccessful, skipping ML signals")
+            return signals
+
+        # Enhanced ML Prediction Signal with confidence weighting
+        prediction_direction = ml_analysis.get("prediction_direction", 0)
+        confidence = ml_analysis.get("confidence", 0)
+        model_accuracy = ml_analysis.get("model_accuracy", 0)
+        
+        # MAINTAINED: Strict prediction threshold with enhanced validation
+        # Only trigger ML signal if we have valid data (not default zero values)
+        if (prediction_direction > 0.005 and confidence > 0.65 and 
+            prediction_direction != 0 and confidence != 0):  # Enhanced thresholds for genuine ML prediction
+            # Enhanced with accuracy weighting
+            accuracy_weight = 1.0
+            if model_accuracy > 0.7 and model_accuracy != 0:  # High accuracy models
+                accuracy_weight = 1.15  # Boost for accuracy
+            
+            # Apply ML confidence multiplier from configuration
+            strength = min(abs(prediction_direction) / 0.02, 1.0) * self.ml_confidence_multiplier * accuracy_weight
+            
+            signals.append(BuySignal(
+                name="ml_bullish_prediction",
+                strength=strength,
+                weight=category_weight * (0.15 + self.ml_signal_weight_boost),  # Enhanced with boost
+                triggered=True,
+                reasoning=f"ML bullish prediction: {prediction_direction:.4f} (confidence: {confidence:.2f}, accuracy: {model_accuracy:.2f})",
+                confidence=min(confidence * self.ml_confidence_multiplier, 1.0),
                 category="ML"
             ))
 
-        # Real-time model performance tracking with consistency and trend
-        recent_accuracy = ml_analysis.get("recent_accuracy", 0.5)
-        prediction_consistency = ml_analysis.get("prediction_consistency", 0.5)
-        performance_trend = ml_analysis.get("performance_trend", 0.0)  # Trend in recent performance
-        consistency_trend = ml_analysis.get("consistency_trend", 0.0)  # Trend in consistency
-
-        # Cap performance metrics
-        recent_accuracy = min(recent_accuracy, 1.0)
-        prediction_consistency = min(prediction_consistency, 1.0)
-
-        # ENHANCED: More flexible performance thresholds
-        if recent_accuracy > 0.60 and prediction_consistency > 0.50:  # Lowered thresholds but with additional validation
-            # Enhanced with trends
-            trend_boost = 1.0
-            if performance_trend > 0.1 and consistency_trend > 0.05:  # Both improving
-                trend_boost = 1.25  # Enhanced boost
-            elif performance_trend > 0.05 or consistency_trend > 0.025:  # One improving
-                trend_boost = 1.1  # Standard boost
+        # Enhanced Ensemble Model Signal Aggregation
+        ensemble_prediction = ml_analysis.get("ensemble_prediction", 0)
+        ensemble_models_count = ml_analysis.get("ensemble_models_count", 0)
+        
+        # MAINTAINED: Strict ensemble threshold with enhanced validation
+        # Only trigger ensemble signal if we have valid data (not default zero values)
+        if (ensemble_prediction > 0.01 and ensemble_models_count >= 3 and 
+            ensemble_prediction != 0 and ensemble_models_count != 0):  # Enhanced thresholds for genuine ensemble agreement
+            strength = min(ensemble_prediction / 0.03, 1.0) * self.ml_confidence_multiplier
             
-            strength = min((recent_accuracy * prediction_consistency) / 0.7, 1.0) * trend_boost  # Enhanced scaling
-
             signals.append(BuySignal(
-                name="reliable_ml_performance",
+                name="ml_ensemble_agreement",
+                strength=strength,
+                weight=category_weight * (0.12 + self.ml_signal_weight_boost),  # Enhanced with boost
+                triggered=True,
+                reasoning=f"ML ensemble agreement: {ensemble_prediction:.4f} ({ensemble_models_count} models)",
+                confidence=0.75,  # Enhanced confidence
+                category="ML"
+            ))
+
+        # Enhanced Reinforcement Learning Signal
+        rl_recommendation = ml_analysis.get("rl_recommendation", "")
+        rl_confidence = ml_analysis.get("rl_confidence", 0)
+        
+        # MAINTAINED: Strict RL threshold with enhanced validation
+        # Only trigger RL signal if we have valid data (not default values)
+        if (rl_recommendation == "BUY" and rl_confidence > 0.3 and 
+            rl_confidence != 0):  # Enhanced threshold for genuine RL recommendation
+            strength = min(rl_confidence / 0.6, 1.0) * self.ml_confidence_multiplier
+            
+            signals.append(BuySignal(
+                name="rl_buy_recommendation",
+                strength=strength,
+                weight=category_weight * (0.10 + self.ml_signal_weight_boost),  # Enhanced with boost
+                triggered=True,
+                reasoning=f"RL buy recommendation (confidence: {rl_confidence:.2f})",
+                confidence=min(rl_confidence * self.ml_confidence_multiplier, 1.0),
+                category="ML"
+            ))
+
+        # Enhanced Feature Importance Signal with validation scoring
+        feature_importance_score = ml_analysis.get("feature_importance_score", 0)
+        key_bullish_features = ml_analysis.get("key_bullish_features", [])
+        
+        # MAINTAINED: Strict feature importance threshold with enhanced validation
+        # Only trigger feature importance signal if we have valid data (not default zero values)
+        if (feature_importance_score > 0.5 and len(key_bullish_features) > 0 and 
+            feature_importance_score != 0):  # Enhanced threshold for genuine feature importance
+            # Enhanced with feature count weighting
+            feature_count_weight = min(len(key_bullish_features) / 5, 1.0)  # Max boost at 5 features
+            strength = min(feature_importance_score / 0.8, 1.0) * feature_count_weight
+            
+            signals.append(BuySignal(
+                name="ml_feature_importance",
+                strength=strength,
+                weight=category_weight * 0.08,
+                triggered=True,
+                reasoning=f"High feature importance score: {feature_importance_score:.2f} ({len(key_bullish_features)} bullish features)",
+                confidence=0.65,  # Enhanced confidence
+                category="ML"
+            ))
+
+        # Enhanced Model Validation Signals
+        cross_validation_score = ml_analysis.get("cross_validation_score", 0)
+        backtest_performance = ml_analysis.get("backtest_performance", 0)
+        
+        # MAINTAINED: Strict validation thresholds with enhanced validation
+        # Only trigger validation signals if we have valid data (not default zero values)
+        if (cross_validation_score > 0.55 and backtest_performance > 0.45 and 
+            cross_validation_score != 0 and backtest_performance != 0):  # Enhanced thresholds for genuine model validation
+            strength = min((cross_validation_score + backtest_performance) / 1.2, 1.0)
+            
+            signals.append(BuySignal(
+                name="ml_model_validation",
                 strength=strength,
                 weight=category_weight * 0.07,
                 triggered=True,
-                confidence=min((recent_accuracy + prediction_consistency) / 2 * 1.1, 1.0),  # Enhanced confidence
-                reasoning=f"Reliable ML performance: accuracy {recent_accuracy:.2f}, consistency {prediction_consistency:.2f} (trend boost: {trend_boost:.2f})",
+                reasoning=f"Strong model validation: CV {cross_validation_score:.2f}, Backtest {backtest_performance:.2f}",
+                confidence=0.70,  # Enhanced confidence
                 category="ML"
             ))
 
-        # Price prediction signal with confidence intervals and validation
+        # Enhanced Recent Performance Signals
+        recent_accuracy = ml_analysis.get("recent_accuracy", 0)
+        prediction_consistency = ml_analysis.get("prediction_consistency", 0)
+        
+        # MAINTAINED: Strict recent performance thresholds with enhanced validation
+        # Only trigger recent performance signals if we have valid data (not default zero values)
+        if (recent_accuracy > 0.60 and prediction_consistency > 0.50 and 
+            recent_accuracy != 0 and prediction_consistency != 0):  # Enhanced thresholds for genuine recent performance
+            strength = min((recent_accuracy + prediction_consistency) / 1.2, 1.0)
+            
+            signals.append(BuySignal(
+                name="ml_recent_performance",
+                strength=strength,
+                weight=category_weight * 0.06,
+                triggered=True,
+                reasoning=f"Strong recent performance: Accuracy {recent_accuracy:.2f}, Consistency {prediction_consistency:.2f}",
+                confidence=0.65,  # Enhanced confidence
+                category="ML"
+            ))
+
+        # Enhanced Prediction Confidence Signals
+        predicted_price = ml_analysis.get("predicted_price", 0)
         current_price = ml_analysis.get("current_price", 0)
-        predicted_price = ml_analysis.get("predicted_price", current_price)
-        prediction_confidence = ml_analysis.get("prediction_confidence", 0.5)
-        confidence_interval = ml_analysis.get("confidence_interval", 0.1)  # Width of confidence interval
-        prediction_validation = ml_analysis.get("prediction_validation_score", 0.5)  # Validation of prediction
+        prediction_confidence = ml_analysis.get("prediction_confidence", 0)
+        confidence_interval = ml_analysis.get("confidence_interval", 0)
         
-        # Define price_change_pct with a default value
-        price_change_pct = 0.0
+        # MAINTAINED: Strict prediction confidence thresholds with enhanced validation
+        # Only trigger prediction confidence signals if we have valid data (not default zero values)
+        if (predicted_price > current_price and prediction_confidence > 0.6 and 
+            predicted_price != 0 and current_price != 0 and prediction_confidence != 0):  # Enhanced thresholds for genuine prediction confidence
+            # Enhanced with confidence interval weighting
+            interval_weight = 1.0
+            if confidence_interval < 0.05 and confidence_interval != 0:  # Tight confidence interval
+                interval_weight = 1.2  # Boost for precision
+            
+            strength = min(((predicted_price - current_price) / current_price) / 0.03, 1.0) * interval_weight
+            expected_return = (predicted_price - current_price) / current_price
+            
+            signals.append(BuySignal(
+                name="ml_price_prediction",
+                strength=strength,
+                weight=category_weight * 0.10,
+                triggered=True,
+                reasoning=f"ML price prediction: +{expected_return:.2%} (confidence: {prediction_confidence:.2f}, interval: {confidence_interval:.2%})",
+                confidence=min(prediction_confidence * self.ml_confidence_multiplier, 1.0),
+                category="ML"
+            ))
+
+        # Enhanced Prediction Validation Score
+        prediction_validation_score = ml_analysis.get("prediction_validation_score", 0)
         
-        if current_price > 0 and predicted_price > 0:
-            price_change_pct = (predicted_price - current_price) / current_price
-            # ENHANCED: More flexible price prediction threshold
-            if price_change_pct > 0.01:  # Lowered threshold but with additional validation
-                # Enhanced with confidence interval and validation
-                interval_boost = 1.0
-                if confidence_interval < 0.05:  # Narrow confidence interval
-                    interval_boost = 1.2  # Boost for narrow interval
-                
-                validation_boost = 1.0
-                if prediction_validation > 0.8:  # High validation score
-                    validation_boost = 1.15  # Boost for validation
-                
-                strength = min(price_change_pct / 0.10, 1.0) * interval_boost * validation_boost  # Enhanced scaling
-                confidence = min(prediction_confidence * 1.1, 1.0)  # Enhanced confidence
-                
-                signals.append(BuySignal(
-                    name="positive_price_prediction",
-                    strength=strength,
-                    weight=category_weight * 0.11,
-                    triggered=True,
-                    confidence=confidence,
-                    reasoning=f"Positive price prediction: {price_change_pct:.1%} gain expected (confidence: {prediction_confidence:.2f}, interval: ±{confidence_interval:.1%}, validation: {prediction_validation:.2f})",
-                    category="ML"
-                ))
+        # MAINTAINED: Strict validation score threshold with enhanced validation
+        # Only trigger validation score signals if we have valid data (not default zero values)
+        if prediction_validation_score > 0.75 and prediction_validation_score != 0:  # Enhanced threshold for genuine validation
+            strength = min((prediction_validation_score - 0.5) / 0.3, 1.0)
+            
+            signals.append(BuySignal(
+                name="ml_prediction_validation",
+                strength=strength,
+                weight=category_weight * 0.08,
+                triggered=True,
+                reasoning=f"High prediction validation score: {prediction_validation_score:.2f}",
+                confidence=0.75,  # Enhanced confidence
+                category="ML"
+            ))
 
         # RL Agent signal integration
         try:
             # Get RL analysis for the current stock
             rl_data = {
-                'price': current_price,
+                'price': ml_analysis.get("current_price", 0),
                 'volume': ml_analysis.get("volume", 1000000),
                 'change': ml_analysis.get("price_change", 0),
-                'change_pct': price_change_pct * 100 if current_price > 0 else 0
+                'change_pct': ((ml_analysis.get("predicted_price", 0) - ml_analysis.get("current_price", 0)) / ml_analysis.get("current_price", 1) * 100) if ml_analysis.get("current_price", 0) > 0 else 0
             }
             rl_analysis = rl_agent.get_rl_analysis(rl_data)
             
@@ -2182,13 +2226,13 @@ class ProfessionalBuyLogic:
                 ml_analysis.get("rsi", 50) / 100,  # Normalize RSI
                 ml_analysis.get("macd", 0),
                 ml_analysis.get("macd_signal", 0),
-                price_change_pct if current_price > 0 else 0,
+                ((ml_analysis.get("predicted_price", 0) - ml_analysis.get("current_price", 0)) / ml_analysis.get("current_price", 1)) if ml_analysis.get("current_price", 0) > 0 else 0,
                 ml_analysis.get("volume_ratio", 1.0),
                 ml_analysis.get("volatility", 0.02),
-                1 if price_change_pct > 0 else 0,  # Positive momentum
-                ml_analysis.get("support_level", current_price) / current_price if current_price > 0 else 1,
-                ml_analysis.get("resistance_level", current_price) / current_price if current_price > 0 else 1,
-                ml_analysis.get("atr", 0) / current_price if current_price > 0 else 0.01
+                1 if ((ml_analysis.get("predicted_price", 0) - ml_analysis.get("current_price", 0)) / ml_analysis.get("current_price", 1)) > 0 else 0,  # Positive momentum
+                ml_analysis.get("support_level", ml_analysis.get("current_price", 0)) / ml_analysis.get("current_price", 1) if ml_analysis.get("current_price", 0) > 0 else 1,
+                ml_analysis.get("resistance_level", ml_analysis.get("current_price", 0)) / ml_analysis.get("current_price", 1) if ml_analysis.get("current_price", 0) > 0 else 1,
+                ml_analysis.get("atr", 0) / ml_analysis.get("current_price", 1) if ml_analysis.get("current_price", 0) > 0 else 0.01
             ], dtype=np.float32)
             
             # Get detailed ensemble analysis
@@ -2222,11 +2266,12 @@ class ProfessionalBuyLogic:
 
         # Enhanced Market Stress Analysis
         # MAINTAINED: Strict market stress threshold
-        if market_context.market_stress < 0.35:  # More moderate threshold for genuine low stress environment
+        # Only trigger market stress signal if we have valid data (not default zero values)
+        if market_context.market_stress < 0.35 and market_context.market_stress != 0:  # More moderate threshold for genuine low stress environment
             # Check if stress is declining (improving conditions)
             stress_trend = market_context.market_stress_trend if hasattr(market_context, 'market_stress_trend') else 0
             # MAINTAINED: Strict trend improvement threshold
-            trend_improvement = stress_trend < -0.04  # Strict threshold for genuine improvement
+            trend_improvement = stress_trend < -0.04 and stress_trend != 0  # Strict threshold for genuine improvement
 
             strength = (0.25 - market_context.market_stress) / 0.25  # Original scaling
             if trend_improvement:
@@ -2280,12 +2325,14 @@ class ProfessionalBuyLogic:
                 category="Market"
             ))
 
-        # Market Breadth Indicators
-        market_breadth = market_context.market_breadth if hasattr(market_context, 'market_breadth') else 0.5
-        advancing_stocks = market_context.advancing_stocks if hasattr(market_context, 'advancing_stocks') else 0
+        # Enhanced Market Breadth Analysis
+        market_breadth = getattr(market_context, 'market_breadth', 0.5)
+        advancing_stocks = getattr(market_context, 'advancing_stocks', 0.5)
 
         # MAINTAINED: Strict breadth thresholds
-        if market_breadth > 0.55 and advancing_stocks > 0.60:  # More moderate thresholds for genuine market breadth
+        # Only trigger market breadth signal if we have valid data (not default values)
+        if (market_breadth > 0.55 and advancing_stocks > 0.60 and 
+            market_breadth != 0.5 and advancing_stocks != 0.5):  # More moderate thresholds for genuine market breadth
             strength = min((market_breadth * advancing_stocks) / 0.5, 1.0)  # Original scaling
             signals.append(BuySignal(
                 name="strong_market_breadth",
@@ -2302,7 +2349,9 @@ class ProfessionalBuyLogic:
         vix_level = market_context.vix_level if hasattr(market_context, 'vix_level') else 20
 
         # MAINTAINED: Strict volatility threshold
-        if volatility_regime == "low_volatility" and vix_level < 15:  # More moderate thresholds for genuine low volatility
+        # Only trigger volatility signal if we have valid data (not default values)
+        if (volatility_regime == "low_volatility" and vix_level < 15 and 
+            vix_level != 20):  # More moderate thresholds for genuine low volatility
             strength = (12 - vix_level) / 12  # Original scaling
             signals.append(BuySignal(
                 name="low_volatility_regime",
@@ -2505,7 +2554,24 @@ class ProfessionalBuyLogic:
         """
         try:
             # Import multi-timeframe analyzer
-            from ..utils.multi_timeframe_analyzer import get_mtf_analyzer
+            try:
+                from ..utils.multi_timeframe_analyzer import get_mtf_analyzer
+            except ImportError:
+                # Fallback for when imported by modules outside the package
+                import sys
+                import os
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                parent_dir = os.path.dirname(current_dir)
+                grandparent_dir = os.path.dirname(parent_dir)
+                backend_dir = os.path.dirname(grandparent_dir)
+                
+                # Add necessary paths to sys.path
+                for path in [parent_dir, grandparent_dir, backend_dir]:
+                    if path not in sys.path:
+                        sys.path.insert(0, path)
+                
+                # Now try the import again
+                from utils.multi_timeframe_analyzer import get_mtf_analyzer
             
             # Get analyzer instance
             mtf_analyzer = get_mtf_analyzer()
@@ -2557,7 +2623,24 @@ class ProfessionalBuyLogic:
         """
         try:
             # Import regime detector
-            from ..utils.market_regime_detector import get_regime_detector
+            try:
+                from ..utils.market_regime_detector import get_regime_detector
+            except ImportError:
+                # Fallback for when imported by modules outside the package
+                import sys
+                import os
+                current_dir = os.path.dirname(os.path.abspath(__file__))
+                parent_dir = os.path.dirname(current_dir)
+                grandparent_dir = os.path.dirname(parent_dir)
+                backend_dir = os.path.dirname(grandparent_dir)
+                
+                # Add necessary paths to sys.path
+                for path in [parent_dir, grandparent_dir, backend_dir]:
+                    if path not in sys.path:
+                        sys.path.insert(0, path)
+                
+                # Now try the import again
+                from utils.market_regime_detector import get_regime_detector
             
             regime_detector = get_regime_detector()
             regime_params = regime_detector.get_regime_parameters()

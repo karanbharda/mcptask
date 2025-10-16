@@ -961,12 +961,13 @@ class WebTradingBot:
             return {'signal_strength': 0.5, 'confidence': 0.1, 'direction': 'HOLD'}
 
     async def _collect_sentiment_signals(self, symbol: str, context: dict) -> dict:
-        """Collect sentiment analysis signals from the new FastAPI backend"""
+        """Collect sentiment analysis signals with fast fallback approach"""
         try:
             import aiohttp
             import json
+            import asyncio
             
-            # Try to call the new FastAPI endpoint
+            # Try to call the new FastAPI endpoint with aggressive timeout
             async with aiohttp.ClientSession() as session:
                 url = "http://localhost:8000/evaluate_buy"
                 payload = {
@@ -975,7 +976,7 @@ class WebTradingBot:
                 }
                 
                 try:
-                    async with session.post(url, json=payload, timeout=30) as response:
+                    async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=10)) as response:
                         if response.status == 200:
                             result = await response.json()
                             sentiment_score = result.get('sentiment', {}).get('compound', 0)
@@ -986,27 +987,47 @@ class WebTradingBot:
                                 'confidence': confidence,
                                 'direction': result.get('action', 'HOLD')
                             }
+                        else:
+                            logger.warning(f"Sentiment service returned status {response.status} for {symbol}")
                 except asyncio.TimeoutError:
-                    logger.warning(f"Timeout calling sentiment service for {symbol}, falling back to stock analyzer")
+                    logger.warning(f"Timeout calling sentiment service for {symbol} - using fast fallback")
                 except Exception as http_error:
                     logger.warning(f"Error calling sentiment service for {symbol}: {http_error}")
             
-            # Fallback to original method if FastAPI service is not available
+            # Fast fallback to original method
             if hasattr(self.trading_bot, 'stock_analyzer'):
-                # Get sentiment from stock analyzer
-                sentiment_data = self.trading_bot.stock_analyzer.fetch_combined_sentiment(symbol)
-                if sentiment_data:
-                    positive = sentiment_data.get('positive', 0)
-                    negative = sentiment_data.get('negative', 0)
-                    total = positive + negative
-                    if total > 0:
-                        sentiment_score = positive / total
-                        return {
-                            'signal_strength': sentiment_score,
-                            'confidence': min(total / 100, 1.0),  # More articles = higher confidence
-                            'direction': 'BUY' if sentiment_score > 0.6 else 'SELL' if sentiment_score < 0.4 else 'HOLD'
-                        }
-            return {'signal_strength': 0.5, 'confidence': 0.2, 'direction': 'HOLD'}
+                try:
+                    # Use the new fast sentiment method
+                    def get_fast_sentiment():
+                        return self.trading_bot.stock_analyzer.fetch_combined_sentiment(symbol)
+                    
+                    # Run with timeout using event loop
+                    loop = asyncio.get_event_loop()
+                    sentiment_data = await asyncio.wait_for(
+                        loop.run_in_executor(None, get_fast_sentiment),
+                        timeout=15.0
+                    )
+                    
+                    if sentiment_data:
+                        positive = sentiment_data.get('positive', 0)
+                        negative = sentiment_data.get('negative', 0)
+                        neutral = sentiment_data.get('neutral', 0)
+                        total = positive + negative + neutral
+                        
+                        if total > 0:
+                            sentiment_score = (positive - negative) / total
+                            return {
+                                'signal_strength': (sentiment_score + 1) / 2,
+                                'confidence': 0.4,  # Lower confidence for fallback
+                                'direction': 'BUY' if sentiment_score > 0.1 else 'SELL' if sentiment_score < -0.1 else 'HOLD'
+                            }
+                except asyncio.TimeoutError:
+                    logger.warning(f"Fast sentiment analysis timeout for {symbol}")
+                except Exception as analyzer_error:
+                    logger.error(f"Error in fast sentiment analysis for {symbol}: {analyzer_error}")
+            
+            # Return neutral signal if all methods fail
+            return {'signal_strength': 0.5, 'confidence': 0.1, 'direction': 'HOLD'}
         except Exception as e:
             logger.error(f"Error collecting sentiment signals: {e}")
             return {'signal_strength': 0.5, 'confidence': 0.1, 'direction': 'HOLD'}

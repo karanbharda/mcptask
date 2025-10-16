@@ -38,5 +38,13 @@
         "qty": 3,
         "price": 93.14,
         "pnl": 0.0
+    },
+    {
+        "timestamp": "2025-10-16 11:44:09.606913",
+        "asset": "HDFCAMC.NS",
+        "action": "buy",
+        "qty": 1,
+        "price": 5839.5,
+        "pnl": 0.0
     }
 ]
